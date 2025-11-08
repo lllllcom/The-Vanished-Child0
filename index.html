@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>The Vanished Child — Prototype</title>
+<style>
+  :root{
+    --bg-dark:#0b0b0c;
+    --panel:#111113;
+    --accent:#8b6b5a;
+  }
+  html,body{height:100%;margin:0;background:var(--bg-dark);font-family: 'Segoe UI', system-ui, -apple-system, 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', sans-serif;color:#ddd}
+  #game{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+  .viewport{position:relative;width:100%;max-width:960px;height:640px;background:#0c0c0d;overflow:hidden;border:1px solid #000;box-shadow:0 10px 40px rgba(0,0,0,0.8)}
+  /* Scenes layered backgrounds */
+  .scene{position:absolute;inset:0;display:flex;align-items:flex-end;justify-content:center;transition:opacity .7s ease,filter .5s;opacity:0;pointer-events:none}
+  .scene.active{opacity:1;pointer-events:auto}
+  .scene .floor{width:100%;height:40%;background:linear-gradient(180deg,#121212,#0a0a0a);}
+  .hud{position:absolute;left:18px;top:12px;color:#ccc;z-index:60}
+  .center-note{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#eee;text-align:center;z-index:50}
+
+  /* hotspots */
+  .hotspot{position:absolute;border-radius:6px;opacity:0.02}
+  .hotspot:hover{opacity:0.06}
+  .hp-front{left:30%;top:30%;width:40%;height:40%}
+  .hp-left{left:4%;top:40%;width:20%;height:40%}
+  .hp-right{right:4%;top:40%;width:20%;height:40%}
+  .hp-back{left:40%;top:70%;width:20%;height:20%}
+
+  /* overlays: handprint, shadow, distortion */
+  .overlay{position:absolute;inset:0;pointer-events:none;z-index:40}
+  .hand{position:absolute;right:6%;top:18%;width:220px;opacity:0;filter:drop-shadow(0 10px 20px #000)}
+  .shadow-pass{position:absolute;top:40%;left:-20%;width:160px;opacity:0;transform:translateX(0)}
+  .show{animation:appear .8s ease forwards}
+  @keyframes appear{from{opacity:0;transform:scale(0.98)}to{opacity:0.95;transform:scale(1)}}
+
+  /* fade overlay */
+  .fade{position:absolute;inset:0;background:#000;opacity:0;z-index:80;transition:opacity .8s ease}
+  .fade.on{opacity:1}
+
+  /* UI panels */
+  .panel{position:absolute;right:16px;bottom:16px;background:rgba(10,10,10,0.6);padding:12px;border-radius:8px;border:1px solid rgba(255,255,255,0.03);z-index:70}
+  button.control{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:8px 10px;color:#ddd;border-radius:6px;cursor:pointer}
+
+  /* modal */
+  .modal{position:absolute;left:50%;top:60%;transform:translate(-50%,-50%);background:#070707;border:1px solid #222;padding:18px;border-radius:8px;z-index:90;color:#eee;width:80%;max-width:460px;display:none}
+  .modal.show{display:block}
+  input.code{width:100%;padding:8px;margin-top:8px;background:#0b0b0b;border:1px solid #222;color:#ddd}
+
+  /* puzzle area */
+  .puzzle{display:flex;gap:10px}
+  .piece{width:100px;height:100px;background:#333;border:2px solid #111;display:flex;align-items:center;justify-content:center;color:#eee;cursor:grab}
+
+  /* diary text */
+  .diary{max-height:220px;overflow:auto;padding:8px;background:rgba(0,0,0,0.4);border-radius:6px}
+
+  /* small accessibility note */
+  .note{font-size:12px;color:#bbb}
+
+  /* screen shake */
+  .shake{animation:shake .6s ease-in-out}
+  @keyframes shake{10%{transform:translateX(-6px)}30%{transform:translateX(6px)}50%{transform:translateX(-4px)}70%{transform:translateX(4px)}90%{transform:translateX(0)}}
+</style>
+</head>
+<body>
+<div id="game">
+  <div class="viewport" role="application" aria-label="The Vanished Child game">
+
+    <!-- Scenes -->
+    <div id="scene-room" class="scene active" data-scene="room" aria-hidden="false">
+      <div style="position:absolute;inset:0;background:linear-gradient(180deg,#0d0d10 0%, #070708 60%);filter:brightness(.7);">
+        <!-- subtle window on left -->
+        <svg width="100%" height="100%" style="position:absolute;left:0;top:0;pointer-events:none;"> 
+          <defs>
+            <linearGradient id="g1" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#0b0b0d"/><stop offset="100%" stop-color="#050506"/></linearGradient>
+          </defs>
+          <rect x="0" y="0" width="100%" height="100%" fill="url(#g1)"></rect>
+          <!-- window pane -->
+          <g opacity="0.05">
+            <rect x="12%" y="12%" width="18%" height="40%" fill="#000"></rect>
+            <rect x="65%" y="8%" width="20%" height="35%" fill="#000"></rect>
+          </g>
+        </svg>
+      </div>
+      <div class="floor"></div>
+      <div class="overlay">
+        <img id="handprint" class="hand" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='320'><g fill='black' opacity='0.85'><path d='M120 0c-10 42-36 66-36 90s18 34 36 34 36-16 36-34-26-48-36-90z'/></g></svg>" alt="handprint"/>
+        <img id="shadow" class="shadow-pass" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><ellipse cx='100' cy='100' rx='80' ry='30' fill='black' opacity='0.7'/></svg>" alt="shadow"/>
+      </div>
+
+      <div class="hotspot hp-front" id="hp-front" title="前"></div>
+      <div class="hotspot hp-left" id="hp-left" title="左"></div>
+      <div class="hotspot hp-right" id="hp-right" title="右"></div>
+      <div class="hotspot hp-back" id="hp-back" title="背後"></div>
+
+      <div class="hud">Chapter 1: 目覚め</div>
+
+      <div class="panel">
+        <div><button class="control" id="inspect-desk">机を調べる</button></div>
+        <div style="margin-top:8px"><button class="control" id="inspect-mirror">鏡を調べる</button></div>
+        <div style="margin-top:8px"><button class="control" id="inspect-wall">壁を調べる</button></div>
+      </div>
+    </div>
+
+    <!-- hallway -->
+    <div id="scene-hall" class="scene" data-scene="hall">
+      <div style="position:absolute;inset:0;background:linear-gradient(180deg,#060606 0%, #020202 80%);filter:brightness(.6)"></div>
+      <div class="floor"></div>
+      <div class="overlay"></div>
+      <div class="hotspot hp-left" id="hp-hall-left"></div>
+      <div class="hotspot hp-right" id="hp-hall-right"></div>
+      <div class="hotspot hp-back" id="hp-hall-back"></div>
+      <div class="hud">Chapter 2: 廊下</div>
+    </div>
+
+    <!-- study -->
+    <div id="scene-study" class="scene" data-scene="study">
+      <div style="position:absolute;inset:0;background:linear-gradient(180deg,#0b0b0b,#060606);filter:brightness(.65)"></div>
+      <div class="floor"></div>
+      <div class="overlay"></div>
+      <div class="hotspot hp-left" id="hp-study-left"></div>
+      <div class="hotspot hp-right" id="hp-study-right"></div>
+      <div class="hotspot hp-back" id="hp-study-back"></div>
+      <div class="hud">Chapter 3: 書斎</div>
+    </div>
+
+    <!-- kid room -->
+    <div id="scene-kid" class="scene" data-scene="kid">
+      <div style="position:absolute;inset:0;background:linear-gradient(180deg,#121212,#070707);filter:brightness(.6)"></div>
+      <div class="floor"></div>
+      <div class="overlay"></div>
+      <div class="hotspot hp-left" id="hp-kid-left"></div>
+      <div class="hotspot hp-right" id="hp-kid-right"></div>
+      <div class="hotspot hp-back" id="hp-kid-back"></div>
+      <div class="hud">Chapter 4: 子供部屋</div>
+    </div>
+
+    <!-- lab -->
+    <div id="scene-lab" class="scene" data-scene="lab">
+      <div style="position:absolute;inset:0;background:linear-gradient(180deg,#080808,#020202);filter:brightness(.55)"></div>
+      <div class="floor"></div>
+      <div class="overlay"></div>
+      <div class="hotspot hp-left" id="hp-lab-left"></div>
+      <div class="hotspot hp-right" id="hp-lab-right"></div>
+      <div class="hotspot hp-back" id="hp-lab-back"></div>
+      <div class="hud">Chapter 5: 実験室</div>
+    </div>
+
+    <!-- exit -->
+    <div id="scene-exit" class="scene" data-scene="exit">
+      <div style="position:absolute;inset:0;background:linear-gradient(180deg,#050506,#000);filter:brightness(.5)"></div>
+      <div class="floor"></div>
+      <div class="overlay"></div>
+      <div class="hud">Chapter 6: 玄関</div>
+      <div class="center-note"><h2>扉は開いた……外だ。</h2><p class="note">しかし、何かが近づいてくる気配がする……</p></div>
+    </div>
+
+    <div class="fade" id="fade"></div>
+
+    <!-- modals / ui -->
+    <div id="modal" class="modal" role="dialog" aria-modal="true">
+      <div id="modal-content"></div>
+      <div style="margin-top:12px;text-align:right"><button id="modal-close" class="control">閉じる</button></div>
+    </div>
+
+    <div id="input-code" class="modal">
+      <div><strong>鍵を開ける（3桁）</strong></div>
+      <input id="code-input" class="code" maxlength="3" placeholder="000" />
+      <div style="margin-top:8px;text-align:right"><button id="code-check" class="control">解錠</button></div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+/* ----- Game state & helpers ----- */
+const scenes = ['room','hall','study','kid','lab','exit'];
+let current = 'room';
+let discovered = {desk:false,mirror:false,wall:false};
+let clues = {d1:null,d2:null,d3:null};
+let code = '731'; // secret code for prototype (can be generated)
+let lightningCooldown=false;
+let rng = ()=>Math.random();
+let scareFlags = {back:false,lightning:false,other:0};
+
+function $(id){return document.getElementById(id)}
+function showScene(name){
+  current = name;
+  document.querySelectorAll('.scene').forEach(s=>{s.classList.toggle('active', s.dataset.scene===name);s.setAttribute('aria-hidden', s.dataset.scene!==name)});
+}
+
+/* ----- Audio: simple ambient using WebAudio ----- */
+const AudioContext = window.AudioContext || window.webkitAudioContext;
+let ctx = null;
+function ensureAudio(){ if(!ctx){ctx=new AudioContext();} }
+function playRain(){ ensureAudio(); // create loop via noise + filter
+  const bufferSize = 2*ctx.sampleRate; const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate); const data = buffer.getChannelData(0);
+  for(let i=0;i<bufferSize;i++){data[i]=(Math.random()*2-1)*0.3}
+  const src = ctx.createBufferSource(); src.buffer = buffer; const lp = ctx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value = 1500; src.loop=true; src.connect(lp); lp.connect(ctx.destination); src.start(); window._rain = {src,lp};
+}
+function stopRain(){ if(window._rain){window._rain.src.stop();window._rain=null}}
+function playThunder(){ ensureAudio(); const o = ctx.createOscillator(); const g = ctx.createGain(); o.type='sine'; o.frequency.setValueAtTime(60, ctx.currentTime); g.gain.value = 0; o.connect(g); g.connect(ctx.destination); o.start(); g.gain.linearRampToValueAtTime(0.7, ctx.currentTime+0.02); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime+1.2); o.stop(ctx.currentTime+1.3); }
+function playWhisper(){ ensureAudio(); // short noise burst as whisper
+  const bufferSize = 0.5*ctx.sampleRate; const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate); const data = buffer.getChannelData(0);
+  for(let i=0;i<bufferSize;i++){data[i]=(Math.random()*2-1)*0.15}
+  const src = ctx.createBufferSource(); src.buffer = buffer; const g = ctx.createGain(); g.gain.value=0.6; src.connect(g); g.connect(ctx.destination); src.start(); }
+
+/* ----- Visual effects ----- */
+function fadeOut(duration=800){const f=$('fade');f.style.transitionDuration = duration+'ms';f.classList.add('on')}
+function fadeIn(duration=800){const f=$('fade');f.style.transitionDuration = duration+'ms';f.classList.remove('on')}
+function showHand(){const h=$('handprint');h.style.right='6%';h.style.top='18%';h.style.opacity=0.9;h.classList.add('show');setTimeout(()=>h.style.opacity=0,2200)}
+function passShadow(){const s=$('shadow');s.style.left='-20%';s.style.opacity=0.9; s.style.transition='transform 1.2s linear, left 1.2s linear, opacity 1.2s'; s.style.transform='translateX(120vw)'; setTimeout(()=>{s.style.opacity=0; s.style.transform='translateX(0)'; s.style.left='-20%'; s.style.transition='';},1400)}
+function smallShake(){const v = document.querySelector('.viewport'); v.classList.add('shake'); setTimeout(()=>v.classList.remove('shake'),700)}n
+
+/* ----- Random events: thunder + lightning event ----- */
+function maybeLightning(){ if(lightningCooldown) return; if(rng()<0.18){lightningEvent()}}
+function lightningEvent(){ if(lightningCooldown) return; lightningCooldown=true; playThunder(); fadeOut(700);
+  setTimeout(()=>{
+    // show shadow pass during fadein
+    passShadow();
+    fadeIn(700);
+    playWhisper();
+    setTimeout(()=>{lightningCooldown=false}, 20000+Math.random()*20000);
+  },820);
+}
+
+/* ----- Scare triggers ----- */
+function triggerBackScare(){ if(scareFlags.back) return; scareFlags.back=true; playWhisper(); setTimeout(()=>{ playThunder(); passShadow(); smallShake()},500); }
+function triggerVisualScare(){ playThunder(); passShadow(); smallShake(); }
+
+/* ----- Gameplay: Inspectables and clues ----- */
+$('inspect-desk').addEventListener('click', ()=>{
+  discovered.desk=true; showModal('<strong>机の引き出し</strong><p>引き出しの中に古い紙片。数字の断片が見える：<em>3</em></p>'); clues.d1='3'; maybeLightning(); })
+$('inspect-mirror').addEventListener('click', ()=>{
+  discovered.mirror=true; showModal('<strong>鏡</strong><p>鏡の縁に小さく彫られた数字：<em>7</em></p>'); clues.d2='7'; maybeLightning(); showHand(); })
+$('inspect-wall').addEventListener('click', ()=>{
+  discovered.wall=true; showModal('<strong>壁の落書き</strong><p>壁にかすれていた数字：<em>1</em></p>'); clues.d3='1'; maybeLightning(); })
+
+// code input UI
+$('code-check').addEventListener('click', ()=>{
+  const val = $('code-input').value.trim(); if(val===code){ $('input-code').classList.remove('show'); showModal('<strong>解錠</strong><p>扉のロックが解除された。廊下へ出られる。</p>', ()=>{ showScene('hall'); }) } else { showModal('<strong>不正解</strong><p>数字が合っていないようだ…</p>') }});
+
+/* modal */
+function showModal(html, cb){ const m=$('modal'); $('modal-content').innerHTML = html; m.classList.add('show'); m.style.display='block'; $('modal-close').focus(); m._cb = cb||null }
+$('modal-close').addEventListener('click', ()=>{ const m=$('modal'); m.classList.remove('show'); m.style.display='none'; if(m._cb){ const cb=m._cb; m._cb=null; setTimeout(cb,300)} })
+
+/* open code input via hidden hotspot or when all clues discovered */
+function tryOpenCodeUI(){ if(clues.d1 && clues.d2 && clues.d3){ $('input-code').classList.add('show'); $('code-input').focus(); } else { showModal('<strong>扉</strong><p>ここは鍵がかかっている。ヒントを探して数字を揃えよう。</p>') }}
+
+// make the front hotspot open door if all else
+$('hp-front').addEventListener('click', ()=>{ if(current==='room'){ tryOpenCodeUI() } else { navigateForward() } });
+$('hp-left').addEventListener('click', ()=>{ navigateTo('left') });
+$('hp-right').addEventListener('click', ()=>{ navigateTo('right') });
+$('hp-back').addEventListener('click', ()=>{ // back scare possibility
+  if(current==='room' && rng()<0.6){ triggerBackScare(); }
+});
+
+// scene-specific hotspots (simple progression)
+$('hp-hall-back').addEventListener('click', ()=>{ showScene('room') });
+$('hp-hall-left').addEventListener('click', ()=>{ showScene('study') });
+$('hp-hall-right').addEventListener('click', ()=>{ showScene('kid') });
+$('hp-study-back').addEventListener('click', ()=>{ showScene('hall') });
+$('hp-study-left').addEventListener('click', ()=>{ // read diary -> text puzzle
+  showModal('<strong>日記</strong><div class="diary">"…右に三度、左に一度、真中を覗け——"<p class="note">（何かを調べる順序を示しているようだ）</p></div>', ()=>{})
+});
+$('hp-study-right').addEventListener('click', ()=>{ // trigger subtle scare
+  if(rng()<0.5){ triggerVisualScare() } showModal('<strong>本棚</strong><p>古い本。文字がかすれていて読みづらい。</p>') });
+$('hp-kid-back').addEventListener('click', ()=>{ showScene('hall') });
+$('hp-kid-left').addEventListener('click', ()=>{ // picture puzzle
+  showPuzzle();
+});
+$('hp-kid-right').addEventListener('click', ()=>{ if(rng()<0.4){ triggerVisualScare() } showModal('<strong>おもちゃ</strong><p>壊れた人形。ボタンが一つ足りない。</p>') });
+$('hp-lab-back').addEventListener('click', ()=>{ showScene('kid') });
+$('hp-lab-left').addEventListener('click', ()=>{ showModal('<strong>実験台</strong><p>器具が並ぶ。血の跡らしいものが乾いている。</p>') });
+$('hp-lab-right').addEventListener('click', ()=>{ showModal('<strong>観察記録</strong><p>観察記録には奇妙な図が…</p>') });
+
+// navigation helper
+function navigateTo(dir){ if(current==='room'){ // left-> study? right-> kid
+  if(dir==='left') showScene('study'); else if(dir==='right') showScene('kid'); } else if(current==='study'){ if(dir==='left') showScene('lab'); else if(dir==='right') showScene('hall')} }
+function navigateForward(){ if(current==='hall') showScene('study'); }
+
+/* puzzle: simple 3-piece swap puzzle */
+function showPuzzle(){ showModal('<strong>絵合わせ</strong><div class="puzzle" id="puz" style="margin-top:10px"><div class="piece" draggable="true" data-id="1">A</div><div class="piece" draggable="true" data-id="2">B</div><div class="piece" draggable="true" data-id="3">C</div></div><p class="note">ピースを入れ替えて正しい順に揃えよう（幼い絵です）</p>', ()=>{});
+  setTimeout(()=>{setupDrag()},100)}
+function setupDrag(){ const pieces = document.querySelectorAll('#puz .piece'); pieces.forEach(p=>{p.addEventListener('dragstart', e=>{ e.dataTransfer.setData('text/plain', p.dataset.id); }); p.addEventListener('dragover', e=>{ e.preventDefault() }); p.addEventListener('drop', e=>{ e.preventDefault(); const from = e.dataTransfer.getData('text/plain'); const toEl = e.target; const fromEl = document.querySelector('#puz .piece[data-id="'+from+'"]'); // swap text
+    const tmp = toEl.innerHTML; toEl.innerHTML = fromEl.innerHTML; fromEl.innerHTML = tmp; checkPuzzle(); }); }); }
+function checkPuzzle(){ const pieces = Array.from(document.querySelectorAll('#puz .piece')).map(p=>p.innerText); if(pieces.join('')==='ABC'){ // solved
+  const m = $('modal'); m.classList.remove('show'); m.style.display='none'; showModal('<strong>完成</strong><p>絵が揃った。裏に文字が…「扉は右」</p>', ()=>{ showScene('lab') }); }
+}
+
+/* exit flow */
+// when in lab, if enter certain action -> open exit
+// provide simple path: in lab, click right to read record -> then exit available via hp-back in lab to hall-> exit
+
+// when reaching exit scene: perform final sequence
+function finalReveal(){ // simulate successful escape then reveal owner
+  showModal('<strong>脱出</strong><p>外に出た。冷たい雨が顔を打つ。だが背後に気配が……</p>', ()=>{
+    setTimeout(()=>{
+      fadeOut(700); playThunder(); setTimeout(()=>{ // shadow close-up
+        // show a larger shadow and a subtle scream
+        passShadow(); smallShake(); playWhisper(); fadeIn(700); setTimeout(()=>{
+          // final end card
+          showModal('<strong>END</strong><p>家主に見つかった……</p>');
+        },900)
+      },800)
+    },300)
+  })
+}
+
+// reaching exit trigger
+document.querySelectorAll('[data-scene="exit"]').forEach(s=>{});
+// make a pathway: if player has visited lab (read something), allow exit
+let visitedLab=false; $('hp-study-left').addEventListener('click', ()=>{ visitedLab=true })
+// quick path to exit: make in kid room clicking right then left leads to lab then exit
+// when showScene('exit') call finalReveal
+const originalShowScene = showScene;
+showScene = function(name){ originalShowScene(name); if(name==='exit'){ finalReveal(); }}
+
+/* start ambient on first user gesture (autoplay policies) */
+window.addEventListener('click', function initOnce(){ window.removeEventListener('click', initOnce); try{ playRain(); }catch(e){} });
+
+/* periodic random small scares */
+setInterval(()=>{ maybeLightning(); if(rng()<0.12){ // small whisper or handprint
+  if(rng()<0.5) showHand(); else playWhisper(); scareFlags.other++; }
+  // minor cap
+  if(scareFlags.other>6) scareFlags.other=0;
+},4000);
+
+</script>
+</body>
+</html>
